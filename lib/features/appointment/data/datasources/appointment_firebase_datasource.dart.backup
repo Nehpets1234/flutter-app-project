@@ -1,0 +1,270 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../domain/entities/appointment.dart';
+import '../../../../models/notification.dart' as notif_model;
+import '../../../../utils/notification_service.dart';
+
+abstract class AppointmentFirebaseDataSource {
+  Future<List<Appointment>> getAllAppointments();
+  Future<List<Appointment>> getUserAppointmentsFromSubcollection(String userId);
+  Future<Appointment?> getAppointmentById(String id);
+  Future<List<Appointment>> getAppointmentsByDate(DateTime date);
+  Future<List<Appointment>> getAppointmentsByStatus(AppointmentStatus status);
+  Future<void> createAppointment(Appointment appointment);
+  Future<void> updateAppointment(Appointment appointment);
+  Future<void> deleteAppointment(String id);
+  Future<void> updateAppointmentStatus(String id, AppointmentStatus status);
+}
+
+class AppointmentFirebaseDataSourceImpl
+    implements AppointmentFirebaseDataSource {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final String _collection = 'appointments';
+
+  @override
+  Future<List<Appointment>> getAllAppointments() async {
+    try {
+      print(
+        '🔥 AppointmentFirebaseDataSource.getAllAppointments: Loading all appointments',
+      );
+
+      // Get appointments from main collection
+      List<Appointment> mainAppointments = [];
+      try {
+        QuerySnapshot snapshot = await _firestore.collection(_collection).get();
+        print('   Main collection has ${snapshot.docs.length} documents');
+        for (var doc in snapshot.docs) {
+          try {
+            final appt = Appointment.fromJson(
+              doc.data() as Map<String, dynamic>,
+            );
+            mainAppointments.add(appt);
+          } catch (parseError) {
+            print('   ❌ Error parsing doc ${doc.id}: $parseError');
+          }
+        }
+        print(
+          '   Found ${mainAppointments.length} valid appointments in main collection',
+        );
+      } catch (e) {
+        print('   ❌ Error loading main collection: $e');
+      }
+
+      // Get appointments from all user subcollections
+      List<Appointment> subcollectionAppointments = [];
+      try {
+        QuerySnapshot usersSnapshot = await _firestore
+            .collection('users')
+            .get();
+        print('   Found ${usersSnapshot.docs.length} user documents');
+
+        for (var userDoc in usersSnapshot.docs) {
+          try {
+            QuerySnapshot apptSnapshot = await userDoc.reference
+                .collection('appointments')
+                .get();
+
+            print(
+              '   User ${userDoc.id} has ${apptSnapshot.docs.length} appointments',
+            );
+
+            for (var apptDoc in apptSnapshot.docs) {
+              try {
+                final appointment = Appointment.fromJson(
+                  apptDoc.data() as Map<String, dynamic>,
+                );
+                subcollectionAppointments.add(appointment);
+              } catch (parseError) {
+                print(
+                  '   ❌ Error parsing appointment ${apptDoc.id} from user ${userDoc.id}: $parseError',
+                );
+              }
+            }
+          } catch (e) {
+            print('   ⚠️ Error reading subcollection for ${userDoc.id}: $e');
+          }
+        }
+        print(
+          '   Found ${subcollectionAppointments.length} valid appointments in user subcollections',
+        );
+      } catch (e) {
+        print('   ❌ Error loading user subcollections: $e');
+      }
+
+      // Merge and deduplicate by ID
+      final allAppointments = <String, Appointment>{};
+      for (var appt in mainAppointments) {
+        allAppointments[appt.id] = appt;
+      }
+      // Only include subcollection entries if they override existing main appointments
+      for (var appt in subcollectionAppointments) {
+        if (allAppointments.containsKey(appt.id)) {
+          // Allow subcollection to override status for existing main appointments
+          allAppointments[appt.id] = appt;
+        } else {
+          // Ignore subcollection-only appointments (not registered in main collection)
+          print('   ⚠️ Ignoring subcollection-only appointment ${appt.id} (no main record)');
+        }
+      }
+
+      final result = allAppointments.values.toList();
+      print(
+        '✅ AppointmentFirebaseDataSource.getAllAppointments: Returning ${result.length} total appointments',
+      );
+      return result;
+    } catch (e) {
+      print('❌ AppointmentFirebaseDataSource.getAllAppointments: Error - $e');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<Appointment>> getUserAppointmentsFromSubcollection(
+    String userId,
+  ) async {
+    try {
+      print(
+        '🔥 AppointmentFirebaseDataSource.getUserAppointmentsFromSubcollection: userId=$userId',
+      );
+      QuerySnapshot snapshot = await _firestore
+          .collection('users')
+          .doc(userId)
+          .collection('appointments')
+          .get();
+
+      final appointments = snapshot.docs
+          .map(
+            (doc) => Appointment.fromJson(doc.data() as Map<String, dynamic>),
+          )
+          .toList();
+
+      print(
+        '✅ Found ${appointments.length} appointments in user subcollection',
+      );
+      return appointments;
+    } catch (e) {
+      print('❌ Error loading from user subcollection: $e');
+      return [];
+    }
+  }
+
+  @override
+  Future<Appointment?> getAppointmentById(String id) async {
+    DocumentSnapshot doc = await _firestore
+        .collection(_collection)
+        .doc(id)
+        .get();
+    if (doc.exists) {
+      return Appointment.fromJson(doc.data() as Map<String, dynamic>);
+    }
+    return null;
+  }
+
+  @override
+  Future<List<Appointment>> getAppointmentsByDate(DateTime date) async {
+    DateTime start = DateTime(date.year, date.month, date.day);
+    DateTime end = start.add(const Duration(days: 1));
+    QuerySnapshot snapshot = await _firestore
+        .collection(_collection)
+        .where('dateTime', isGreaterThanOrEqualTo: start.toIso8601String())
+        .where('dateTime', isLessThan: end.toIso8601String())
+        .get();
+    return snapshot.docs
+        .map((doc) => Appointment.fromJson(doc.data() as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<List<Appointment>> getAppointmentsByStatus(
+    AppointmentStatus status,
+  ) async {
+    QuerySnapshot snapshot = await _firestore
+        .collection(_collection)
+        .where('status', isEqualTo: status.index)
+        .get();
+    return snapshot.docs
+        .map((doc) => Appointment.fromJson(doc.data() as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<void> createAppointment(Appointment appointment) async {
+    try {
+      print('🔥 AppointmentFirebaseDataSource.createAppointment: Starting...');
+      print('   Collection: $_collection');
+      print('   Doc ID: ${appointment.id}');
+
+      final jsonData = appointment.toJson();
+      print('   JSON Data: $jsonData');
+
+      // Write to main appointments collection
+      await _firestore
+          .collection(_collection)
+          .doc(appointment.id)
+          .set(jsonData);
+      print(
+        '✅ AppointmentFirebaseDataSource.createAppointment: Successfully created in main collection',
+      );
+
+      // Also write to user's appointments subcollection for faster user-specific queries
+      await _firestore
+          .collection('users')
+          .doc(appointment.customerId)
+          .collection('appointments')
+          .doc(appointment.id)
+          .set(jsonData);
+      print(
+        '✅ AppointmentFirebaseDataSource.createAppointment: Successfully created in user subcollection',
+      );
+      // Schedule a day-before reminder notification (saved to Firestore for downstream delivery)
+      try {
+        final notificationService = NotificationService(_firestore);
+        final remindAt = appointment.dateTime.subtract(const Duration(days: 1));
+        final notif = notif_model.Notification(
+          id: '${appointment.id}_reminder',
+          userId: appointment.customerId,
+          title: 'Upcoming appointment tomorrow',
+          message:
+              'You have an appointment for ${appointment.serviceName ?? 'your service'} on ${appointment.dateTime.toLocal()} — we will remind you tomorrow.',
+          type: 'appointment_reminder',
+          read: false,
+          createdAt: DateTime.now(),
+          appointmentId: appointment.id,
+          metadata: {'sendAt': remindAt.toIso8601String(), 'scheduled': true},
+        );
+
+        await notificationService.saveNotification(notif);
+        print(
+          '✅ AppointmentFirebaseDataSource.createAppointment: Reminder scheduled for ${remindAt.toIso8601String()}',
+        );
+      } catch (e) {
+        print('⚠️ Failed to schedule reminder notification: $e');
+      }
+    } catch (e) {
+      print('❌ AppointmentFirebaseDataSource.createAppointment: Failed - $e');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> updateAppointment(Appointment appointment) async {
+    await _firestore
+        .collection(_collection)
+        .doc(appointment.id)
+        .update(appointment.toJson());
+  }
+
+  @override
+  Future<void> deleteAppointment(String id) async {
+    await _firestore.collection(_collection).doc(id).delete();
+  }
+
+  @override
+  Future<void> updateAppointmentStatus(
+    String id,
+    AppointmentStatus status,
+  ) async {
+    await _firestore.collection(_collection).doc(id).update({
+      'status': status.index,
+    });
+  }
+}

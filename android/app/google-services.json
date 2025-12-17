@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "789974150860",
+    "project_id": "flutter-app-salon-project",
+    "storage_bucket": "flutter-app-salon-project.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:789974150860:android:2c13f4427b3dbee5339c69",
+        "android_client_info": {
+          "package_name": "com.example.salon_booking"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCwSZHmgRK22ekCL6wwU6Zyk0vqRaWczm4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:789974150860:android:3d585da4a95470ed339c69",
+        "android_client_info": {
+          "package_name": "com.example.salon_booking_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCwSZHmgRK22ekCL6wwU6Zyk0vqRaWczm4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
